@@ -1,5 +1,6 @@
 import ipaddress
 import logging
+import os
 import shutil
 import subprocess
 from typing import Any, Dict, Set, Tuple
@@ -16,16 +17,7 @@ class QoSManager:
     def __init__(
         self,
         lan_interface: str = "wlan0",
-        # wan_interface: str = "wg0",
         wan_interface: str = "wlan0",
-        down_total: str = "45mbit",
-        down_rt: str = "10mbit",
-        down_mm: str = "25mbit",
-        down_bulk: str = "10mbit",
-        up_total: str = "40mbit",
-        up_rt: str = "10mbit",
-        up_mm: str = "20mbit",
-        up_bulk: str = "10mbit",
     ) -> None:
         self.lan_interface = lan_interface
         self.wan_interface = wan_interface
@@ -34,8 +26,35 @@ class QoSManager:
         if not shutil.which("tc"):
             raise EnvironmentError("'tc' binary not found. Install iproute2.")
 
-        self.init_qdisc_tree(lan_interface, down_total, down_rt, down_mm, down_bulk)
-        self.init_qdisc_tree(wan_interface, up_total, up_rt, up_mm, up_bulk)
+        htb_root = os.environ.get("PPQOS_HTB_ROOT_MBIT", "18mbit")
+        rt_rate = os.environ.get("PPQOS_RT_RATE_MBIT", "3mbit")
+        rt_ceil = os.environ.get("PPQOS_RT_CEIL_MBIT", "4mbit")
+        mm_rate = os.environ.get("PPQOS_MM_RATE_MBIT", "8mbit")
+        mm_ceil = os.environ.get("PPQOS_MM_CEIL_MBIT", "18mbit")
+        blk_rate = os.environ.get("PPQOS_BLK_RATE_MBIT", "7mbit")
+        blk_ceil = os.environ.get("PPQOS_BLK_CEIL_MBIT", "18mbit")
+
+        self.init_qdisc_tree(
+            lan_interface,
+            htb_root,
+            rt_rate,
+            rt_ceil,
+            mm_rate,
+            mm_ceil,
+            blk_rate,
+            blk_ceil,
+        )
+        if wan_interface != lan_interface:
+            self.init_qdisc_tree(
+                wan_interface,
+                htb_root,
+                rt_rate,
+                rt_ceil,
+                mm_rate,
+                mm_ceil,
+                blk_rate,
+                blk_ceil,
+            )
 
     def _run_cmd(self, cmd: list[str], check: bool = True) -> bool:
         res = subprocess.run(cmd, capture_output=True, text=True)
@@ -51,25 +70,13 @@ class QoSManager:
         iface: str,
         total_rate: str,
         rt_rate: str,
+        rt_ceil: str,
         mm_rate: str,
+        mm_ceil: str,
         bulk_rate: str,
+        bulk_ceil: str,
     ) -> None:
-        self._run_cmd(["tc", "qdisc", "del", "dev", iface, "root"], check=False)
-        self._run_cmd(
-            [
-                "tc",
-                "qdisc",
-                "add",
-                "dev",
-                iface,
-                "root",
-                "handle",
-                "1:",
-                "htb",
-                "default",
-                "30",
-            ]
-        )
+        # Root qdisc (handle 1:) is pre-configured by Phase 4; only attach classes and leaf qdiscs.
         self._run_cmd(
             [
                 "tc",
@@ -103,7 +110,7 @@ class QoSManager:
                 "rate",
                 rt_rate,
                 "ceil",
-                total_rate,
+                rt_ceil,
                 "prio",
                 "1",
             ]
@@ -139,7 +146,7 @@ class QoSManager:
                 "rate",
                 mm_rate,
                 "ceil",
-                total_rate,
+                mm_ceil,
                 "prio",
                 "2",
             ]
@@ -175,7 +182,7 @@ class QoSManager:
                 "rate",
                 bulk_rate,
                 "ceil",
-                total_rate,
+                bulk_ceil,
                 "prio",
                 "3",
             ]
@@ -197,8 +204,8 @@ class QoSManager:
             ]
         )
 
-    def _resolve_classid(self, predicted_class: str) -> str:
-        key = predicted_class.strip().lower()
+    def _resolve_classid(self, predicted_class: Any) -> str:
+        key = str(predicted_class).strip().lower()
         for pattern, class_id in CLASS_MAPPING.items():
             if pattern in key:
                 return class_id
@@ -325,7 +332,9 @@ class QoSManager:
             )
         return cmd
 
-    def apply_policy(self, metadata: Dict[str, Any], predicted_class: str) -> bool:
+    def apply_policy(
+        self, metadata: Dict[str, Any], predicted_class: Any
+    ) -> Tuple[bool, str]:
         src_str = metadata.get("SrcIP", "")
         dst_str = metadata.get("DstIP", "")
         src_port = int(metadata.get("SrcPort", 0))
@@ -337,11 +346,11 @@ class QoSManager:
                 self._separate_endpoints(src_str, dst_str, src_port, dst_port)
             )
         except ValueError:
-            return False
+            return False, "tc_failed"
 
         flow_key = f"{client_ip}:{client_port}<->{server_ip}:{server_port}-{proto}"
         if flow_key in self.applied_flows:
-            return False
+            return False, "duplicate"
 
         target_class = self._resolve_classid(predicted_class)
         proto_num = (
@@ -372,15 +381,16 @@ class QoSManager:
 
         if lan_ok or wan_ok:
             self.applied_flows.add(flow_key)
-            return True
-        return False
+            return True, ""
+        return False, "tc_failed"
 
     def teardown(self) -> None:
         self._run_cmd(
             ["tc", "qdisc", "del", "dev", self.lan_interface, "root"],
             check=False,
         )
-        self._run_cmd(
-            ["tc", "qdisc", "del", "dev", self.wan_interface, "root"],
-            check=False,
-        )
+        if self.wan_interface != self.lan_interface:
+            self._run_cmd(
+                ["tc", "qdisc", "del", "dev", self.wan_interface, "root"],
+                check=False,
+            )

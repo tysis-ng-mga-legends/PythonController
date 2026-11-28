@@ -1,30 +1,21 @@
 from typing import Any, Dict, List
 
-# Explicit mapping from Go struct fields to Scikit-Learn training feature names
+# Exact index order matches Clean_L4_14 contract (indices 0-13)
 GO_TO_MODEL_FEATURE_MAP: Dict[str, str] = {
-    "FrameLenMean": "frame_len_mean",
-    "FrameLenStd": "frame_len_std",
-    "FrameLenMin": "frame_len_min",
-    "FrameLenMax": "frame_len_max",
-    "FrameLenCV": "frame_len_cv",
-    "PayloadLenMean": "payload_len_mean",
-    "PayloadLenStd": "payload_len_std",
-    "PayloadLenMin": "payload_len_min",
-    "PayloadLenMax": "payload_len_max",
-    "PayloadLenSum": "payload_len_sum",
-    "PayloadLenCV": "payload_len_cv",
-    "Duration": "duration",
-    "IatMean": "iat_mean",
-    "IatStd": "iat_std",
-    "IatMin": "iat_min",
-    "IatMax": "iat_max",
-    "IatCV": "iat_cv",
-    "FwdPackets": "fwd_packets",
-    "RevPackets": "rev_packets",
-    "FwdPayloadBytes": "fwd_payload_bytes",
-    "RevPayloadBytes": "rev_payload_bytes",
-    "DirNormAsymPackets": "dir_norm_asym_packets",
-    "DirNormAsymBytes": "dir_norm_asym_bytes",
+    "PayloadLenMean": "payload_len_mean",        # idx 0
+    "PayloadLenStd": "payload_len_std",          # idx 1
+    "PayloadLenMin": "payload_len_min",          # idx 2
+    "PayloadLenMax": "payload_len_max",          # idx 3
+    "PayloadLenCV": "payload_len_cv",            # idx 4
+    "IatMean": "iat_mean",                       # idx 5
+    "IatStd": "iat_std",                         # idx 6
+    "IatMin": "iat_min",                         # idx 7
+    "IatMax": "iat_max",                         # idx 8
+    "IatCV": "iat_cv",                           # idx 9
+    "FwdPackets": "fwd_packets",                 # idx 10
+    "FwdPayloadBytes": "fwd_payload_bytes",      # idx 11
+    "RevPayloadBytes": "rev_payload_bytes",      # idx 12
+    "DirNormAsymBytes": "dir_norm_asym_bytes",   # idx 13
 }
 
 FEATURE_NAMES: List[str] = list(GO_TO_MODEL_FEATURE_MAP.values())
