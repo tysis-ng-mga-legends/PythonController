@@ -9,6 +9,16 @@ CLASS_MAPPING = {
     "real-time-interactive": "1:10",
     "multimedia-streaming": "1:20",
     "bulk-transfer": "1:30",
+    "2": "1:10",
+    "1": "1:20",
+    "0": "1:30",
+}
+
+# Mark values match the classid last octet: RT=10, Streaming=20, Bulk=30
+CLASS_MARK = {
+    "1:10": 10,
+    "1:20": 20,
+    "1:30": 30,
 }
 
 
@@ -206,8 +216,10 @@ class QoSManager:
 
     def _resolve_classid(self, predicted_class: Any) -> str:
         key = str(predicted_class).strip().lower()
+        if key in CLASS_MAPPING:
+            return CLASS_MAPPING[key]
         for pattern, class_id in CLASS_MAPPING.items():
-            if pattern in key:
+            if len(pattern) > 1 and pattern in key:
                 return class_id
         return "1:30"
 
@@ -332,6 +344,60 @@ class QoSManager:
             )
         return cmd
 
+    def _apply_conntrack_mark(
+        self,
+        client_ip: Any,
+        client_port: int,
+        server_ip: Any,
+        server_port: int,
+        proto_num: str,
+        mark_value: int,
+    ) -> None:
+        """Stamp a conntrack mark on the connection so it survives MASQUERADE."""
+        proto_name = "tcp" if proto_num == "6" else "udp"
+        self._run_cmd(
+            [
+                "conntrack",
+                "-U",
+                "--orig-src",
+                str(client_ip),
+                "--orig-sport",
+                str(client_port),
+                "--orig-dst",
+                str(server_ip),
+                "--orig-dport",
+                str(server_port),
+                "--proto",
+                proto_name,
+                "--mark",
+                str(mark_value),
+            ],
+            check=False,
+        )
+
+    def _build_conntrack_mark_filter(
+        self, iface: str, mark_value: int, target_class: str
+    ) -> list[str]:
+        """tc filter that matches on conntrack mark (survives MASQUERADE)."""
+        return [
+            "tc",
+            "filter",
+            "add",
+            "dev",
+            iface,
+            "protocol",
+            "ip",
+            "parent",
+            "1:0",
+            "prio",
+            "1",
+            "handle",
+            str(mark_value),
+            "fw",
+            "flowid",
+            target_class,
+        ]
+
     def apply_policy(
         self, metadata: Dict[str, Any], predicted_class: Any
     ) -> Tuple[bool, str]:
@@ -353,10 +419,12 @@ class QoSManager:
             return False, "duplicate"
 
         target_class = self._resolve_classid(predicted_class)
+        mark_value = CLASS_MARK.get(target_class, 30)
         proto_num = (
             "6" if proto in ("TCP", "TLS") else "17" if proto in ("UDP", "QUIC") else ""
         )
 
+        # LAN: download traffic, pre-NAT — IP filter works fine
         lan_cmd = self._build_5tuple_filter(
             self.lan_interface,
             server_ip,
@@ -366,14 +434,20 @@ class QoSManager:
             target_class,
             proto_num,
         )
-        wan_cmd = self._build_5tuple_filter(
-            self.wan_interface,
+
+        # WAN: upload traffic, post-NAT — must use conntrack mark
+        self._apply_conntrack_mark(
             client_ip,
             client_port,
             server_ip,
             server_port,
-            target_class,
             proto_num,
+            mark_value,
+        )
+        wan_cmd = self._build_conntrack_mark_filter(
+            self.wan_interface,
+            mark_value,
+            target_class,
         )
 
         lan_ok = self._run_cmd(lan_cmd, check=False)
