@@ -68,10 +68,11 @@ class QoSManager:
 
     def _run_cmd(self, cmd: list[str], check: bool = True) -> bool:
         res = subprocess.run(cmd, capture_output=True, text=True)
-        if check and res.returncode != 0:
-            logging.error(
-                f"tc command failed: {' '.join(cmd)}\nError: {res.stderr.strip()}"
-            )
+        if res.returncode != 0:
+            if check:
+                logging.error(
+                    f"tc command failed: {' '.join(cmd)}\nError: {res.stderr.strip()}"
+                )
             return False
         return True
 

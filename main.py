@@ -56,7 +56,7 @@ def main() -> None:
     init_csv_log(csv_log_path)
 
     wan_iface = os.environ.get("GATEWAY_WAN_IFACE", "wlan0")
-    model_path = Path(__file__).parent / "models" / "rf_model.joblib"
+    model_path = Path(__file__).parent / "models" / "random_forest.joblib"
     predictor = TrafficPredictor(model_path)
     qos = QoSManager(lan_interface="wlan0", wan_interface=wan_iface)
 
